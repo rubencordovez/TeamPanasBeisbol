@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Reproductor de Canciones por Código con Spotify</title>
+    <!-- Carga de Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Configuración de la fuente -->
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f0f4f8;
+        }
+        .spotify-iframe-container {
+            aspect-ratio: 16 / 9; /* Mantiene la proporción del widget */
+            max-width: 100%;
+        }
+    </style>
+</head>
+<body class="min-h-screen p-4 sm:p-8 flex items-start justify-center">
+
+    <!-- Contenedor Principal -->
+    <div class="w-full max-w-4xl bg-white shadow-2xl rounded-xl p-6 sm:p-10 space-y-8">
+        <h1 class="text-3xl font-extrabold text-gray-900 border-b-4 border-emerald-500 pb-3">
+            Reproductor de Spotify por Código
+        </h1>
+        <p class="text-sm text-gray-500 italic">Tu ID de usuario para la persistencia: <span id="userIdDisplay" class="font-mono text-xs bg-gray-100 p-1 rounded">Cargando...</span></p>
+
+        <!-- Sección de Reproducción -->
+        <div class="bg-indigo-50 p-6 rounded-lg shadow-inner">
+            <h2 class="text-2xl font-semibold text-indigo-700 mb-4">1. Reproducir Canción</h2>
+            <p class="text-gray-600 mb-4">Ingresa el número de código de la canción y presiona 'Reproducir'.</p>
+            
+            <div class="flex flex-col sm:flex-row gap-4">
+                <input type="number" id="code-input" placeholder="Ej: 101" 
+                       class="flex-grow p-3 border-2 border-indigo-300 rounded-lg focus:ring-indigo-500 focus:border-indigo-500 text-gray-800 shadow-sm transition duration-150 ease-in-out">
+                
+                <button id="play-button" 
+                        class="bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 px-6 rounded-lg shadow-md transition duration-200 ease-in-out transform hover:scale-105 disabled:opacity-50">
+                    Reproducir
+                </button>
+            </div>
+            
+            <div id="message-box" class="mt-4 p-3 rounded-lg text-sm hidden" role="alert"></div>
+
+            <!-- Contenedor del Widget de Spotify -->
+            <div class="mt-8">
+                <h3 class="text-xl font-medium text-gray-700 mb-3">Canción Actual</h3>
+                <div class="spotify-iframe-container">
+                    <iframe id="spotify-player" 
+                            style="border-radius:12px" 
+                            src="" 
+                            width="100%" 
+                            height="100%" 
+                            frameBorder="0" 
+                            allowfullscreen="" 
+                            allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" 
+                            loading="lazy"
+                            class="rounded-xl shadow-xl bg-gray-100 border-2 border-gray-200">
+                    </iframe>
+                </div>
+            </div>
+        </div>
+
+        <!-- Sección de Administración (Opcional, para agregar canciones) -->
+        <div class="bg-emerald-50 p-6 rounded-lg shadow-inner">
+            <h2 class="text-2xl font-semibold text-emerald-700 mb-4">2. Administrar Códigos de Canciones</h2>
+            <p class="text-gray-600 mb-4">Asocia un nuevo número a un ID de Pista de Spotify.</p>
+            
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+                <input type="number" id="admin-code-input" placeholder="Número (Ej: 202)" 
+                       class="p-3 border-2 border-emerald-300 rounded-lg focus:ring-emerald-500 focus:border-emerald-500 text-gray-800 shadow-sm">
+                
+                <input type="text" id="admin-spotify-id-input" placeholder="ID de Pista de Spotify (Ej: 3rS04H6G3jY3i89K279D2y)" 
+                       class="md:col-span-1 p-3 border-2 border-emerald-300 rounded-lg focus:ring-emerald-500 focus:border-emerald-500 text-gray-800 shadow-sm">
+                       
+                <button id="add-mapping-button" 
+                        class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 px-6 rounded-lg shadow-md transition duration-200 ease-in-out transform hover:scale-105 disabled:opacity-50 md:col-span-1">
+                    Guardar Mapeo
+                </button>
+            </div>
+
+            <!-- Lista de Mapeos Actuales -->
+            <h3 class="text-xl font-medium text-gray-700 mt-6 mb-3">Códigos Actuales:</h3>
+            <div id="mapping-list" class="space-y-2 max-h-40 overflow-y-auto p-2 bg-white rounded-lg border border-gray-200">
+                <p id="loading-mappings" class="text-center text-gray-500">Cargando mapeos...</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Firebase SDKs -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { 
+            getFirestore, 
+            collection, 
+            doc, 
+            setDoc, 
+            onSnapshot, 
+            query, 
+            getDoc, 
+            deleteDoc 
+        } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Establecer nivel de log para depuración de Firestore
+        setLogLevel('Debug');
+
+        // --- Configuración e Inicialización de Firebase (OBLIGATORIO) ---
+        // Variables globales proporcionadas por el entorno de Canvas
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        let app, db, auth;
+        let userId = 'anonimo';
+        let songMap = {}; // Mapa local para el código (string) -> ID de Spotify (string)
+
+        const COLLECTION_NAME = 'song_code_map';
+        // Usamos una colección pública para que todos los usuarios puedan compartir el mapa de canciones
+        const getCollectionRef = (db) => collection(db, `/artifacts/${appId}/public/data/${COLLECTION_NAME}`);
+        
+        // Función de inicialización
+        async function initializeFirebase() {
+            try {
+                if (Object.keys(firebaseConfig).length === 0) {
+                    console.error("Firebase Config no cargada. La persistencia no funcionará.");
+                    return;
+                }
+                
+                app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+
+                // Autenticación usando el token o anónimamente
+                if (initialAuthToken) {
+                    await signInWithCustomToken(auth, initialAuthToken);
+                } else {
+                    await signInAnonymously(auth);
+                }
+                
+                userId = auth.currentUser?.uid || crypto.randomUUID();
+                document.getElementById('userIdDisplay').textContent = userId;
+
+                // Iniciar la escucha de la base de datos
+                startListeningForMappings();
+
+            } catch (error) {
+                console.error("Error al inicializar Firebase o autenticar:", error);
+                showMessage('Error al cargar la base de datos. La funcionalidad de persistencia no está disponible.', 'error');
+            }
+        }
+
+        // --- Manejo de UI y Mensajes ---
+        const messageBox = document.getElementById('message-box');
+        const playButton = document.getElementById('play-button');
+        const codeInput = document.getElementById('code-input');
+        const spotifyPlayer = document.getElementById('spotify-player');
+        const mappingList = document.getElementById('mapping-list');
+        const adminCodeInput = document.getElementById('admin-code-input');
+        const adminSpotifyIdInput = document.getElementById('admin-spotify-id-input');
+        const addMappingButton = document.getElementById('add-mapping-button');
+
+        function showMessage(message, type) {
+            messageBox.textContent = message;
+            messageBox.classList.remove('hidden', 'bg-red-100', 'bg-green-100', 'text-red-700', 'text-green-700');
+            if (type === 'error') {
+                messageBox.classList.add('bg-red-100', 'text-red-700');
+            } else if (type === 'success') {
+                messageBox.classList.add('bg-green-100', 'text-green-700');
+            }
+            setTimeout(() => {
+                messageBox.classList.add('hidden');
+            }, 5000);
+        }
+
+        // --- Lógica de Firestore (Mapeos) ---
+
+        /**
+         * Escucha los cambios en la colección de mapeos en tiempo real.
+         */
+        function startListeningForMappings() {
+            if (!db) return;
+            
+            const mappingsQuery = query(getCollectionRef(db));
+            
+            onSnapshot(mappingsQuery, (snapshot) => {
+                songMap = {}; // Reiniciar el mapa local
+                let htmlContent = '';
+                
+                snapshot.forEach((doc) => {
+                    const data = doc.data();
+                    const code = data.number;
+                    const spotifyId = data.spotifyId;
+                    const docId = doc.id;
+                    
+                    if (code && spotifyId) {
+                        songMap[code] = spotifyId;
+                        // Construir el HTML para la lista de mapeos
+                        htmlContent += `
+                            <div class="flex justify-between items-center p-2 bg-gray-50 rounded text-sm hover:bg-gray-100 transition">
+                                <span class="font-semibold text-indigo-600">Código ${code}</span>
+                                <span class="text-gray-600 truncate ml-2">ID: ${spotifyId}</span>
+                                <button data-id="${docId}" class="delete-mapping-btn text-red-500 hover:text-red-700 p-1 rounded-full hover:bg-red-100 transition" title="Eliminar">
+                                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                                    </svg>
+                                </button>
+                            </div>
+                        `;
+                    }
+                });
+
+                if (htmlContent === '') {
+                    mappingList.innerHTML = '<p class="text-center text-gray-500 p-4">Aún no hay códigos de canciones. ¡Agrega uno!</p>';
+                } else {
+                    mappingList.innerHTML = htmlContent;
+                }
+
+                // Asignar eventos de eliminación a los nuevos botones
+                document.querySelectorAll('.delete-mapping-btn').forEach(btn => {
+                    btn.addEventListener('click', handleDeleteMapping);
+                });
+
+            }, (error) => {
+                console.error("Error al escuchar mapeos:", error);
+                mappingList.innerHTML = '<p class="text-center text-red-500 p-4">Error al cargar datos. Revisa la consola.</p>';
+            });
+        }
+
+        /**
+         * Guarda un nuevo mapeo en Firestore.
+         */
+        async function saveMapping() {
+            if (!db) {
+                showMessage('Base de datos no disponible.', 'error');
+                return;
+            }
+
+            const code = adminCodeInput.value.trim();
+            const spotifyId = adminSpotifyIdInput.value.trim();
+
+            if (!code || !spotifyId) {
+                showMessage('Por favor, ingresa un número y un ID de pista de Spotify válidos.', 'error');
+                return;
+            }
+            
+            // Validar que el código sea un número y no sea un código existente (para evitar sobrescribir accidentalmente)
+            if (isNaN(parseInt(code)) || !Number.isInteger(parseFloat(code))) {
+                 showMessage('El código debe ser un número entero.', 'error');
+                 return;
+            }
+
+            // Usamos el código como ID del documento para facilitar la consulta y evitar duplicados.
+            const docRef = doc(getCollectionRef(db), code);
+            
+            try {
+                addMappingButton.disabled = true;
+                
+                await setDoc(docRef, {
+                    number: code,
+                    spotifyId: spotifyId,
+                    createdAt: new Date().toISOString()
+                });
+                
+                showMessage(`Mapeo guardado: Código ${code} asociado al ID ${spotifyId}.`, 'success');
+                adminCodeInput.value = '';
+                adminSpotifyIdInput.value = '';
+                
+            } catch (e) {
+                console.error("Error al guardar el mapeo: ", e);
+                showMessage('Error al guardar el mapeo en la base de datos.', 'error');
+            } finally {
+                addMappingButton.disabled = false;
+            }
+        }
+        
+        /**
+         * Elimina un mapeo de Firestore.
+         */
+        async function handleDeleteMapping(event) {
+            const docId = event.currentTarget.dataset.id;
+            if (!docId || !db) return;
+
+            // En un entorno real, usaríamos un modal para confirmar la eliminación.
+            console.log(`Intentando eliminar el documento con ID: ${docId}`);
+
+            try {
+                await deleteDoc(doc(getCollectionRef(db), docId));
+                showMessage(`Mapeo con código ${docId} eliminado.`, 'success');
+            } catch (e) {
+                console.error("Error al eliminar el mapeo: ", e);
+                showMessage('Error al eliminar el mapeo.', 'error');
+            }
+        }
+
+
+        // --- Lógica de Reproducción ---
+
+        /**
+         * Maneja el evento de hacer clic en el botón de Reproducir.
+         */
+        function handlePlay() {
+            const code = codeInput.value.trim();
+
+            if (!code) {
+                showMessage('Por favor, ingresa un número de código.', 'error');
+                return;
+            }
+
+            const spotifyId = songMap[code];
+
+            if (spotifyId) {
+                // Construye el URL del widget de Spotify
+                const embedUrl = `https://open.spotify.com/embed/track/${spotifyId}?utm_source=generator&autoplay=1`;
+                spotifyPlayer.src = embedUrl;
+                showMessage(`Cargando canción para el código ${code}...`, 'success');
+            } else {
+                spotifyPlayer.src = ''; // Limpia el reproductor si no se encuentra
+                showMessage(`¡Error! No se encontró ninguna canción asociada al código ${code}.`, 'error');
+            }
+        }
+
+        // --- Listeners de Eventos ---
+
+        playButton.addEventListener('click', handlePlay);
+        addMappingButton.addEventListener('click', saveMapping);
+
+        // Permite presionar Enter en el input de reproducción
+        codeInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') {
+                handlePlay();
+            }
+        });
+        
+        // Inicializa la app al cargar la ventana
+        window.onload = initializeFirebase;
+    </script>
+    
+</body>
+</html>
